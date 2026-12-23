@@ -187,9 +187,14 @@ def _unpack_zipfile_obj(zipfile_obj, extract_dir, progress_filter=default_filter
 
 def _resolve_tar_file_or_dir(tar_obj, tar_member_obj):
     """Resolve any links and extract link targets as normal files."""
+    seen = set()
     while tar_member_obj is not None and (
         tar_member_obj.islnk() or tar_member_obj.issym()
     ):
+        if id(tar_member_obj) in seen:
+            # The links form a cycle, so there is no file or directory to extract.
+            raise LookupError('Got a link cycle')
+        seen.add(id(tar_member_obj))
         linkpath = tar_member_obj.linkname
         if tar_member_obj.issym():
             base = posixpath.dirname(tar_member_obj.name)

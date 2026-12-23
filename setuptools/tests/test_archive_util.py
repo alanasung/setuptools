@@ -145,3 +145,62 @@ def test_resolve_dest_rejects_symlinked_escape(tmp_path):
         archive_util._resolve_dest(str(target), 'sub/file.txt')
 
     assert archive_util._resolve_dest(str(target), 'ok/file.txt')
+
+
+def _make_tarfile_with_links(path, links, files=()):
+    with tarfile.open(path, mode='w:gz') as tgz:
+        for name in files:
+            data = name.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tgz.addfile(info, io.BytesIO(data))
+        for name, target, link_type in links:
+            info = tarfile.TarInfo(name)
+            info.type = link_type
+            info.linkname = target
+            tgz.addfile(info)
+    return str(path)
+
+
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize(
+    'links',
+    [
+        [('a', 'a', tarfile.SYMTYPE)],
+        [('a', 'b', tarfile.SYMTYPE), ('b', 'a', tarfile.SYMTYPE)],
+        [('a', 'b', tarfile.SYMTYPE), ('b', 'a', tarfile.LNKTYPE)],
+        [('sub/a', '../b', tarfile.SYMTYPE), ('b', 'sub/a', tarfile.SYMTYPE)],
+    ],
+    ids=['self', 'two-symlinks', 'symlink-and-hardlink', 'nested'],
+)
+def test_unpack_tarfile_skips_link_cycles(tmp_path, links):
+    """
+    Links that form a cycle are skipped like dangling links, and the other
+    members are still extracted (#5427).
+    """
+    archive = _make_tarfile_with_links(
+        tmp_path / 'cycle.tar.gz', links, files=['inside.txt']
+    )
+    target = tmp_path / 'dest'
+
+    archive_util.unpack_archive(archive, str(target))
+
+    assert (target / 'inside.txt').read_text(encoding='utf-8') == 'inside.txt'
+    assert not (target / 'a').exists()
+    assert not (target / 'b').exists()
+
+
+def test_unpack_tarfile_follows_link_chain(tmp_path):
+    """
+    A chain of links without a cycle is still resolved to its target file.
+    """
+    links = [('a', 'b', tarfile.SYMTYPE), ('b', 'inside.txt', tarfile.SYMTYPE)]
+    archive = _make_tarfile_with_links(
+        tmp_path / 'chain.tar.gz', links, files=['inside.txt']
+    )
+    target = tmp_path / 'dest'
+
+    archive_util.unpack_archive(archive, str(target))
+
+    assert (target / 'a').read_text(encoding='utf-8') == 'inside.txt'
+    assert (target / 'b').read_text(encoding='utf-8') == 'inside.txt'

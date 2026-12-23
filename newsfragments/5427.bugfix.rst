@@ -1,0 +1,1 @@
+Fixed ``unpack_tarfile`` and ``unpack_archive`` looping forever on a tar archive whose links form a cycle. Such links are now skipped, like links to a missing member.
